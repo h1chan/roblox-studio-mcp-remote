@@ -1,0 +1,4 @@
+# Runtime dependency of the Windows proxy.
+# windows/setup.ps1 pins the same version inline so the windows\ folder
+# stays self-contained when copied on its own.
+mcp-proxy==0.15.2

@@ -1,0 +1,7 @@
+.venv/
+windows/token.txt
+windows/.venv/
+windows/.python-runtime/
+__pycache__/
+*.log
+.DS_Store

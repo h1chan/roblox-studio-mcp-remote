@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  powershell-syntax:
+    name: PowerShell syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse all scripts under windows\
+        shell: powershell
+        run: .\tests\check-ps-syntax.ps1
+
+  proxy-smoke-test:
+    name: Proxy smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install "mcp-proxy==0.15.2" "mcp==1.30.0"
+      - name: Run smoke test
+        run: python tests/smoke_test.py
