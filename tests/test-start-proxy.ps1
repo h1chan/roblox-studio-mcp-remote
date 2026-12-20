@@ -137,3 +137,6 @@ if ($script:failures -gt 0) {
 }
 Write-Host ""
 Write-Host "All start-proxy integration tests passed"
+# Explicit exit: the last native run intentionally exited 1 (busy port),
+# and pwsh -File would otherwise leak that as this script's exit code.
+exit 0

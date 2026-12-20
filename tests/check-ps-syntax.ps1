@@ -14,3 +14,4 @@ Get-ChildItem (Join-Path $root 'windows') -Filter '*.ps1' | ForEach-Object {
     }
 }
 if ($failed) { exit 1 }
+exit 0

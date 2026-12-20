@@ -122,3 +122,4 @@ if ($script:failures -gt 0) {
 }
 Write-Host ""
 Write-Host "All common.ps1 tests passed"
+exit 0
