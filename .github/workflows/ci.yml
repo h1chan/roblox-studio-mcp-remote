@@ -8,17 +8,20 @@ permissions:
   contents: read
 
 jobs:
-  powershell-syntax:
-    name: PowerShell syntax
+  powershell:
+    name: PowerShell checks (Windows)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - name: Parse all scripts under windows\
         shell: powershell
         run: .\tests\check-ps-syntax.ps1
+      - name: Unit tests for common.ps1
+        shell: powershell
+        run: .\tests\test-common.ps1
 
   proxy-smoke-test:
-    name: Proxy smoke test
+    name: Proxy smoke test + script integration
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,3 +32,9 @@ jobs:
         run: pip install "mcp-proxy==0.15.2" "mcp==1.30.0"
       - name: Run smoke test
         run: python tests/smoke_test.py
+      - name: Run start-proxy integration test
+        shell: pwsh
+        run: ./tests/test-start-proxy.ps1
+      - name: Run common.ps1 unit tests
+        shell: pwsh
+        run: ./tests/test-common.ps1

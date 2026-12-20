@@ -51,13 +51,14 @@ Roblox Studio (open, with a place loaded)
 3. Copy the `windows\` folder anywhere (e.g. `Downloads\roblox-mcp\`).
    It is self-contained; no other files are needed.
 4. Run `windows\start-roblox-mcp-proxy.bat` (one click).
-   - First run executes `setup.ps1`: locates a usable Python ≥ 3.10,
-     or downloads the embeddable Python 3.12.10 from python.org into
-     `windows\.python-runtime\`, installs `mcp-proxy`, and generates
-     an access token in `windows\token.txt`.
-   - Every run then executes `start-proxy.ps1`, which starts
-     `mcp-proxy` on port 8080 with token auth and the correct
-     `--allowed-host` entries for this machine's LAN IP.
+   - Every launch runs `setup.ps1` first. It is idempotent and fast:
+     it only installs what is missing (a usable Python ≥ 3.10, or the
+     embeddable Python 3.12.10 downloaded from python.org into
+     `windows\.python-runtime\`, plus `mcp-proxy`) and recreates
+     `windows\token.txt` if it was deleted.
+   - Then `start-proxy.ps1` starts `mcp-proxy` on port 8080 with token
+     auth, a port-in-use check, and the correct `--allowed-host`
+     entries for this machine's LAN IP.
 5. If Windows Firewall prompts, allow access on **Private** networks.
 6. Leave the window open (Ctrl+C stops the proxy). It prints the URL
    and token, e.g. `http://192.168.1.50:8080/mcp/`.
@@ -106,8 +107,18 @@ Or manually in `~/.config/opencode/opencode.json` (see
 |---|---|---|
 | `ROBLOX_MCP_TOKEN` | generated into `token.txt` | Bearer token clients must send |
 | `ROBLOX_MCP_HOST` | `0.0.0.0` | Bind address of the proxy |
-| `ROBLOX_MCP_PORT` | `8080` | Port of the proxy |
+| `ROBLOX_MCP_PORT` | `8080` | Port of the proxy (invalid values fall back to 8080) |
+| `ROBLOX_MCP_LAN_IP` | auto (default-route interface) | IP address printed and trusted in `Host`; set it when auto-detection picks a VPN adapter |
 | `ROBLOX_MCP_ALLOWED_HOSTS` | auto (LAN IP + localhost) | Extra comma-separated trusted `Host` authorities |
+| `ROBLOX_MCP_LOG_LEVEL` | `WARNING` | `mcp-proxy` log level; use `CRITICAL` to silence the harmless SSE-disconnect traceback |
+
+Example: run on a different port and pin the advertised address:
+
+```bat
+set ROBLOX_MCP_PORT=8090
+set ROBLOX_MCP_LAN_IP=192.168.1.50
+start-roblox-mcp-proxy.bat
+```
 
 Rotate the token: stop the proxy, delete `windows\token.txt`,
 run `setup.ps1`, update the client with the new token.
@@ -133,7 +144,15 @@ run `setup.ps1`, update the client with the new token.
   `start-proxy.ps1` without `--allowed-host` entries. Update the script
   and restart, or set `ROBLOX_MCP_ALLOWED_HOSTS=<IP>:8080,<IP>`.
 - **`ClosedResourceError` traceback in the proxy window** — harmless
-  noise when a client closes its SSE stream. The proxy keeps running.
+  noise when a client closes its SSE stream. The proxy keeps running;
+  set `ROBLOX_MCP_LOG_LEVEL=CRITICAL` to hide it.
+- **`port 8080 is already in use`** — another program listens on the
+  port. Stop it or run with `set ROBLOX_MCP_PORT=8090` (and use the new
+  port in the client URL too).
+- **Printed URL shows a VPN/virtual adapter address** — set
+  `ROBLOX_MCP_LAN_IP=<real LAN IP>` before launching.
+- **Token was edited in Notepad** — a UTF-8 BOM or trailing spaces are
+  stripped automatically, but the token itself must match exactly.
 - **Connected but no tools / nothing works** — restart the proxy while
   Studio is open with a place, then restart the MCP client session.
 - **Python download failed** — no internet or python.org unreachable.
@@ -152,15 +171,30 @@ run `setup.ps1`, update the client with the new token.
 
 ## Development
 
-`windows\` contains two PowerShell scripts split by responsibility:
-`setup.ps1` (one-time install, safe to re-run) and `start-proxy.ps1`
-(starts the proxy). `start-roblox-mcp-proxy.bat` is the one-click
-entry point that runs setup only when nothing is installed yet.
+`windows\` contains three PowerShell scripts split by responsibility:
+`setup.ps1` (idempotent install, safe to re-run on every launch),
+`start-proxy.ps1` (starts the proxy) and `common.ps1` (shared helpers:
+token, port, host allow-list, LAN IP, port check). The
+`start-roblox-mcp-proxy.bat` one-click entry point runs setup, then start.
 
-CI (`.github/workflows/ci.yml`) parses all PowerShell files on
-`windows-latest` and runs `tests/smoke_test.py` on Ubuntu, which
-spawns `mcp-proxy` in front of a dummy stdio MCP server and verifies
-initialize → tools/list → tools/call over Streamable HTTP with auth.
+Tests:
+
+- `tests/smoke_test.py` — spawns `mcp-proxy` in front of a dummy stdio
+  MCP server and verifies 401 without token, then initialize →
+  tools/list → tools/call over Streamable HTTP with auth.
+- `tests/test-common.ps1` — unit tests for `common.ps1` (BOM stripping,
+  token creation, port validation, host allow-list, IPv4 filtering).
+- `tests/test-start-proxy.ps1` — runs the real `start-proxy.ps1` with
+  stubbed Windows cmdlets and a fake proxy to check argument assembly,
+  token handling, and the port-in-use refusal (Unix-only, skipped on
+  Windows).
+- `tests/check-ps-syntax.ps1` — parses every `.ps1` under `windows\`.
+
+CI (`.github/workflows/ci.yml`) runs the syntax check and unit tests on
+`windows-latest`, and the smoke test plus both PowerShell test suites on
+Ubuntu. Run locally with `pwsh -NoProfile -File tests/test-common.ps1`,
+`pwsh -NoProfile -File tests/test-start-proxy.ps1`, and
+`python tests/smoke_test.py`.
 
 ## Links
 

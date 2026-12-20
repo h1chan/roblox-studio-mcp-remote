@@ -1,10 +1,13 @@
 # Start the proxy only. Installation lives in setup.ps1.
 $ErrorActionPreference = 'Stop'
 
-$root    = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $root 'common.ps1')
+
 $BindHost = if ($env:ROBLOX_MCP_HOST) { $env:ROBLOX_MCP_HOST } else { '0.0.0.0' }
-$Port    = if ($env:ROBLOX_MCP_PORT) { $env:ROBLOX_MCP_PORT } else { '8080' }
-$mcpBat  = Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat'
+$Port     = Resolve-Port -Value $env:ROBLOX_MCP_PORT -Default 8080
+$LogLevel = if ($env:ROBLOX_MCP_LOG_LEVEL) { $env:ROBLOX_MCP_LOG_LEVEL } else { 'WARNING' }
+$mcpBat   = Join-Path $env:LOCALAPPDATA 'Roblox\mcp.bat'
 
 if (-not (Test-Path $mcpBat)) {
     Write-Host "ERROR: $mcpBat not found. Enable the Studio MCP server first (see README)."
@@ -22,49 +25,45 @@ if (-not $proxyExe) {
     exit 1
 }
 
-$token = $env:ROBLOX_MCP_TOKEN
-$tokenFile = Join-Path $root 'token.txt'
-if (-not $token -and (Test-Path $tokenFile)) { $token = (Get-Content $tokenFile -Raw).Trim() }
+$token = Resolve-Token -Root $root -EnvToken $env:ROBLOX_MCP_TOKEN
 if (-not $token) {
     Write-Host "ERROR: no token found. Run setup.ps1 first (or set ROBLOX_MCP_TOKEN)."
     exit 1
 }
 
-# Prefer the IPv4 address of the default-route interface (avoids picking
-# a VPN/virtual adapter on multi-homed machines); fall back to any LAN IP.
-$localIp = $null
-try {
-    $route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue |
-        Sort-Object RouteMetric | Select-Object -First 1
-    if ($route) {
-        $localIp = (Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' } |
-            Select-Object -First 1).IPAddress
-    }
-} catch { }
-if (-not $localIp) {
-    $localIp = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' } |
-        Select-Object -First 1).IPAddress
+if (-not (Test-PortAvailable $Port)) {
+    Write-Host "ERROR: port $Port is already in use on this machine."
+    Write-Host "Stop the other program, or pick another port, e.g.:"
+    Write-Host "  set ROBLOX_MCP_PORT=8090"
+    Write-Host "  start-roblox-mcp-proxy.bat"
+    Write-Host "(then use the new port in your client URL too)"
+    exit 1
 }
+
+$lanIp = Get-LanIPv4 -Preferred $env:ROBLOX_MCP_LAN_IP
+$allowedHosts = Resolve-HostAllowList -Port $Port -LanIp $lanIp -ExtraHosts $env:ROBLOX_MCP_ALLOWED_HOSTS
 
 Write-Host ""
 Write-Host "Roblox Studio MCP proxy is starting..."
-Write-Host "  URL:   http://$localIp`:$Port/mcp/"
+if ($lanIp) {
+    Write-Host "  URL:   http://$lanIp`:$Port/mcp/"
+} else {
+    Write-Host "  URL:   http://<THIS-MACHINE-IP>:$Port/mcp/  (no LAN IPv4 found - are you offline?)"
+    Write-Host "         Set ROBLOX_MCP_LAN_IP to force the address to advertise."
+}
 Write-Host "  Token: $token"
-Write-Host "Copy the token into the Linux OpenCode config (Authorization: Bearer <token>)."
+Write-Host "Copy the token into your MCP client config (Authorization: Bearer <token>)."
 Write-Host "Keep this window open. Press Ctrl+C to stop."
+if (Test-LoopbackBind $BindHost) {
+    Write-Host ""
+    Write-Host "WARNING: ROBLOX_MCP_HOST=$BindHost only accepts local connections;"
+    Write-Host "         remote clients will not reach this proxy."
+}
 Write-Host ""
 
-# The MCP SDK rejects requests whose Host header is not in an allow-list
-# (421 Invalid Host header). Trust localhost plus this machine's LAN IP,
-# plus any extra hosts from ROBLOX_MCP_ALLOWED_HOSTS (comma-separated).
-$allowedHosts = @("localhost:$Port", 'localhost', "127.0.0.1:$Port", '127.0.0.1')
-if ($localIp) { $allowedHosts += "$localIp`:$Port"; $allowedHosts += $localIp; $allowedHosts += "$localIp`:*" }
-if ($env:ROBLOX_MCP_ALLOWED_HOSTS) { $allowedHosts += $env:ROBLOX_MCP_ALLOWED_HOSTS -split ',' }
-
 $proxyArgs = @('--host', $BindHost, '--port', $Port, '--transport', 'streamablehttp',
-               '--initialization-timeout', '60', '--auth-bearer-token', $token)
+               '--initialization-timeout', '60', '--auth-bearer-token', $token,
+               '--log-level', $LogLevel)
 foreach ($h in $allowedHosts) { $proxyArgs += '--allowed-host'; $proxyArgs += $h }
 # /s keeps quoted paths (e.g. a profile path with spaces) intact.
 $proxyArgs += @('--', 'cmd.exe', '/s', '/c', $mcpBat)
