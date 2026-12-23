@@ -93,6 +93,36 @@ function Get-LanIPv4 {
     return ($candidates | Select-Object -First 1)
 }
 
+function Enable-EmbeddedSite {
+    # Embeddable Python ships with site-packages disabled in python*._pth.
+    # Enable it in place; safe to call repeatedly.
+    param([Parameter(Mandatory)][string]$RuntimeDir)
+    $pthFile = Get-ChildItem -LiteralPath $RuntimeDir -Filter 'python*._pth' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $pthFile) { throw "python*._pth not found in $RuntimeDir" }
+    $pth = @(Get-Content -LiteralPath $pthFile.FullName)
+    $pth = $pth -replace '^#\s*import site', 'import site'
+    if ($pth -notcontains 'Lib\site-packages') { $pth += 'Lib\site-packages' }
+    Set-Content -LiteralPath $pthFile.FullName -Value $pth -Encoding ASCII
+}
+
+function Test-PipAvailable {
+    # Windows PowerShell 5.1 turns native stderr into a terminating error when
+    # $ErrorActionPreference is 'Stop' and output is redirected. A missing pip
+    # prints to stderr, so relax the preference locally and rely on the exit code.
+    param([Parameter(Mandatory)][string]$PythonExe)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $PythonExe -m pip --version *> $null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Test-PortAvailable {
     param([int]$Port)
     try {

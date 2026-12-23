@@ -115,6 +115,52 @@ Check 'Test-PortAvailable returns a boolean' {
     Assert-True ($value -is [bool]) 'not a boolean'
 }
 
+Check 'Enable-EmbeddedSite uncomments import site and adds site-packages once' {
+    $dir = Join-Path ([IO.Path]::GetTempPath()) ("embed-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    try {
+        $pth = Join-Path $dir 'python312._pth'
+        Set-Content -LiteralPath $pth -Encoding ASCII -Value @(
+            'python312.zip', '.', '', '# Uncomment to run site.main() automatically', '#import site')
+        Enable-EmbeddedSite -RuntimeDir $dir
+        Enable-EmbeddedSite -RuntimeDir $dir
+        $lines = @(Get-Content -LiteralPath $pth)
+        Assert-True ($lines -contains 'import site') 'import site was not enabled'
+        Assert-True ($lines -contains 'Lib\site-packages') 'site-packages missing'
+        Assert-Equal 1 (@($lines | Where-Object { $_ -like '*site-packages*' }).Count) 'site-packages duplicated'
+        Assert-True (@($lines | Where-Object { $_ -match '^#\s*import site' }).Count -eq 0) 'comment not removed'
+    } finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+if ($env:OS -ne 'Windows_NT') {
+    $fakeDir = Join-Path ([IO.Path]::GetTempPath()) ("fakepy-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $fakeDir | Out-Null
+    $brokenPip = Join-Path $fakeDir 'broken-python'
+    Set-Content -LiteralPath $brokenPip -Value "#!/bin/sh`necho 'No module named pip' >&2`nexit 1"
+    chmod +x $brokenPip
+    $goodPip = Join-Path $fakeDir 'good-python'
+    Set-Content -LiteralPath $goodPip -Value "#!/bin/sh`nexit 0"
+    chmod +x $goodPip
+
+    Check 'Test-PipAvailable reports missing pip as false without throwing' {
+        # Regression: PS 5.1 with $ErrorActionPreference='Stop' turned pip's
+        # stderr into a terminating NativeCommandError before get-pip ran.
+        $script:EAP = $ErrorActionPreference
+        $ErrorActionPreference = 'Stop'
+        try {
+            $result = Test-PipAvailable $brokenPip
+        } finally {
+            $ErrorActionPreference = $script:EAP
+        }
+        Assert-True ($result -is [bool]) 'not a boolean'
+        Assert-True (-not $result) 'broken python must report pip missing'
+    }
+    Check 'Test-PipAvailable reports working pip as true' {
+        Assert-True (Test-PipAvailable $goodPip) 'good python must report pip present'
+    }
+    Remove-Item $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 if ($script:failures -gt 0) {
     Write-Host ""
     Write-Host "$($script:failures) test(s) failed"

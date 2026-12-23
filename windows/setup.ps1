@@ -38,15 +38,40 @@ function Test-UsablePython {
     } catch { return $false }
 }
 
+function Install-PythonPackage {
+    param([string]$PythonExe, [string]$Spec)
+    # See Test-PipAvailable: keep native stderr from becoming a terminating error.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $PythonExe -m pip install -q --no-warn-script-location $Spec
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($code -ne 0) { throw "pip install failed (exit $code)" }
+}
+
 function Install-Pip {
-    param([string]$PythonExe)
-    & $PythonExe -m pip --version *> $null
-    if ($LASTEXITCODE -eq 0) { return }
+    param([string]$PythonExe, [string]$RuntimeDir)
+    if (Test-PipAvailable $PythonExe) { return }
+    if ($RuntimeDir) { Enable-EmbeddedSite -RuntimeDir $RuntimeDir }
     $getPip = Join-Path $env:TEMP 'get-pip.py'
     Write-Host "pip is missing - bootstrapping it..."
     Invoke-WebRequest -Uri 'https://bootstrap.pypa.io/get-pip.py' -OutFile $getPip -UseBasicParsing
-    & $PythonExe $getPip --no-warn-script-location
-    if ($LASTEXITCODE -ne 0) { throw "get-pip failed" }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $PythonExe $getPip --no-warn-script-location
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    Remove-Item $getPip -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0) { throw "get-pip failed (exit $code)" }
+    if (-not (Test-PipAvailable $PythonExe)) {
+        throw "pip was bootstrapped but is still not importable; delete .python-runtime and retry"
+    }
 }
 
 function Install-ToVenv {
@@ -60,8 +85,7 @@ function Install-ToVenv {
         & $Exe @PrefixArgs -m venv $venvDir
     }
     if ($LASTEXITCODE -ne 0) { throw "venv creation failed" }
-    & $venvPython -m pip install -q --no-warn-script-location $mcpProxySpec
-    if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+    Install-PythonPackage -PythonExe $venvPython -Spec $mcpProxySpec
 }
 
 function Install-EmbeddedPython {
@@ -73,17 +97,10 @@ function Install-EmbeddedPython {
     if (Test-Path $runtime) { Remove-Item $runtime -Recurse -Force }
     Expand-Archive $zip -DestinationPath $runtime -Force
 
-    # Embeddable builds ship with site-packages disabled; enable it.
-    $pthPath = (Get-ChildItem $runtime -Filter 'python*._pth' | Select-Object -First 1).FullName
-    $pth = Get-Content $pthPath
-    $pth = $pth -replace '^#import site', 'import site'
-    if ($pth -notcontains 'Lib\site-packages') { $pth += 'Lib\site-packages' }
-    Set-Content -Path $pthPath -Value $pth -Encoding ASCII
-
-    Install-Pip $embedPython
+    Enable-EmbeddedSite -RuntimeDir $runtime
+    Install-Pip -PythonExe $embedPython -RuntimeDir $runtime
     Write-Host "Installing mcp-proxy..."
-    & $embedPython -m pip install -q --no-warn-script-location $mcpProxySpec
-    if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+    Install-PythonPackage -PythonExe $embedPython -Spec $mcpProxySpec
 
     Remove-Item $zip -Force -ErrorAction SilentlyContinue
 }
@@ -94,9 +111,9 @@ try {
     } elseif (Test-Path $embedPython) {
         # Embedded Python from a previous (possibly interrupted) run: reuse it.
         Write-Host "Reusing existing embedded Python - installing mcp-proxy..."
-        Install-Pip $embedPython
-        & $embedPython -m pip install -q --no-warn-script-location $mcpProxySpec
-        if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+        Install-Pip -PythonExe $embedPython -RuntimeDir $runtime
+        Write-Host "Installing mcp-proxy..."
+        Install-PythonPackage -PythonExe $embedPython -Spec $mcpProxySpec
     } elseif (Test-UsablePython 'py' @('-3')) {
         Install-ToVenv 'py' @('-3')
     } elseif (Test-UsablePython 'python') {
